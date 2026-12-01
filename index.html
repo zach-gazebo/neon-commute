@@ -1029,7 +1029,8 @@ function drawDetailMap(t) {
   const ll = t.path.map(p => [p[1], p[2]]);
   const pts = [];
   if (ll.length) {
-    glowLine(ll, r.color, detailMap);
+    drawColoredPath(t.path, detailMap);
+    if (t.stops && t.stops.length) drawStopMarkers(t.stops, detailMap);
     L.marker(ll[0], { icon: cpIcon('#FFFFFF', 'dim') }).bindTooltip('Start').addTo(detailMap);
     L.marker(ll[ll.length - 1], { icon: cpIcon(r.color, 'dim end') }).bindTooltip('End').addTo(detailMap);
     pts.push(...ll);
