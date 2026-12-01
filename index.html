@@ -703,7 +703,6 @@ function startTrip() {
 
 async function suggestRouteName(path) {
   if (!path || path.length < 3) return null;
-  // sample a few points
   const samples = [path[0], path[Math.floor(path.length/2)], path[path.length-1]];
   const roads = [];
   for (const p of samples) {
@@ -712,11 +711,37 @@ async function suggestRouteName(path) {
       const j = await r.json();
       const road = j.address && (j.address.road || j.address.highway || j.name);
       if (road && !roads.includes(road)) roads.push(road);
-      await new Promise(res => setTimeout(res, 1100)); // rate limit
+      await new Promise(res => setTimeout(res, 1100));
     } catch (e) {}
   }
   if (!roads.length) return null;
   return roads.length === 1 ? roads[0] : roads[0] + ' → ' + roads[roads.length-1];
+}
+function directionSuffix(path) {
+  const S = db.settings;
+  if (!path || !path.length || !S.homeLat || !S.workLat) return '';
+  const start = { lat: path[0][1], lng: path[0][2] };
+  const end = { lat: path[path.length-1][1], lng: path[path.length-1][2] };
+  const home = { lat: S.homeLat, lng: S.homeLng };
+  const work = { lat: S.workLat, lng: S.workLng };
+  const dStartHome = hav(start, home), dEndHome = hav(end, home);
+  const dStartWork = hav(start, work), dEndWork = hav(end, work);
+  if (dStartHome < 400 && dEndWork < 400) return ' to work';
+  if (dStartWork < 400 && dEndHome < 400) return ' home';
+  return '';
+}
+async function autoNameRoute() {
+  if (!active || !active.path || active.path.length < 3) return;
+  const base = await suggestRouteName(active.path);
+  if (!base) return;
+  const dir = directionSuffix(active.path);
+  const name = (base + dir).slice(0, 60);
+  // find or create route
+  let r = db.routes.find(x => x.name.toLowerCase() === name.toLowerCase() && !x.archived);
+  if (!r) r = newRoute(name);
+  active.routeId = r.id;
+  persistActive();
+  toast('Route: ' + name);
 }
 
 function stopTrip() {
@@ -726,6 +751,7 @@ function stopTrip() {
   active.stage = db.settings.mpgPrompt ? 'mpg' : 'summary';
   persistActive(); releaseWake(); haptic(40);
   renderDrive(); showStage();
+  autoNameRoute().catch(() => {});
 }
 function addHit(cp, auto, isNew) {
   const hit = { cp: cp.id, t: Date.now(), auto: !!auto };
@@ -892,7 +918,7 @@ function commitTrip() {
     id: a.id, startedAt: a.startedAt, endedAt: a.endedAt, routeId: a.routeId || null, notes: a.notes || '',
     distanceM: Math.round(a.distanceM), mpg: a.mpg != null ? a.mpg : null,
     gasPrice: a.gasPrice != null ? a.gasPrice : db.settings.gasPrice,
-    hits: a.hits.map(h => ({ cp: h.cp, t: h.t, auto: !!h.auto })), path: a.path
+    hits: a.hits.map(h => ({ cp: h.cp, t: h.t, auto: !!h.auto })), path: a.path, stops: a.stops || []
   };
   db.trips.push(t);
   const prevLast = db.settings.lastRouteId;
