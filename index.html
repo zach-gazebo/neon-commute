@@ -700,6 +700,25 @@ function startTrip() {
   follow = true; $('#recenter').classList.remove('show');
   drawDriveLayers(); renderDrive(); haptic(30);
 }
+
+async function suggestRouteName(path) {
+  if (!path || path.length < 3) return null;
+  // sample a few points
+  const samples = [path[0], path[Math.floor(path.length/2)], path[path.length-1]];
+  const roads = [];
+  for (const p of samples) {
+    try {
+      const r = await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${p[1]}&lon=${p[2]}&zoom=18&addressdetails=1`, { headers: { 'User-Agent': 'NeonCommute/1.0' } });
+      const j = await r.json();
+      const road = j.address && (j.address.road || j.address.highway || j.name);
+      if (road && !roads.includes(road)) roads.push(road);
+      await new Promise(res => setTimeout(res, 1100)); // rate limit
+    } catch (e) {}
+  }
+  if (!roads.length) return null;
+  return roads.length === 1 ? roads[0] : roads[0] + ' → ' + roads[roads.length-1];
+}
+
 function stopTrip() {
   if (!active || active.stage !== 'running') return;
   active.endedAt = Date.now();
@@ -1299,6 +1318,14 @@ function renderSettings() {
       <label class="toggle"><span>Keep screen awake during trips</span><input type="checkbox" id="sWake" ${S.wakeLock ? 'checked' : ''}></label>
       <div class="toggle"><span>Units</span><select id="sUnits"><option value="mi">Miles</option><option value="km">Kilometers</option></select></div>
       <div class="muted small">Fuel math always uses miles and US gallons.</div>
+    
+    <div class="card"><h3>Home & Work</h3>
+      <div class="muted small" style="margin-bottom:8px">Used to auto-label trips as "to work" or "home".</div>
+      <div class="row2">
+        <button class="btn sm" type="button" id="setHome">Set Home from here</button>
+        <button class="btn sm" type="button" id="setWork">Set Work from here</button>
+      </div>
+      <div class="muted small" id="homeWorkStatus" style="margin-top:8px"></div>
     </div>
     <div class="card"><h3>Routes</h3>
       ${db.routes.map(r => `<div class="route-item" data-id="${esc(r.id)}">
@@ -1338,6 +1365,23 @@ function renderSettings() {
   $('#sUnits').value = S.units;
   const save = () => { persist(); };
   $('#sGasSave').onclick = () => { const x = parseFloat($('#sGas').value); if (x > 0.2 && x < 30) { S.gasPrice = Math.round(x * 1000) / 1000; save(); toast('Gas price saved: $' + S.gasPrice.toFixed(2)); } else toast('Enter a price like 5.29'); };
+  // Home / Work
+  const status = $('#homeWorkStatus');
+  const updateStatus = () => {
+    const h = S.homeLat ? 'Home set' : 'Home not set';
+    const w = S.workLat ? 'Work set' : 'Work not set';
+    if (status) status.textContent = h + ' · ' + w;
+  };
+  updateStatus();
+  $('#setHome').onclick = () => {
+    if (!lastFix) { toast('Need a GPS fix first'); return; }
+    S.homeLat = lastFix.lat; S.homeLng = lastFix.lng; save(); updateStatus(); toast('Home set');
+  };
+  $('#setWork').onclick = () => {
+    if (!lastFix) { toast('Need a GPS fix first'); return; }
+    S.workLat = lastFix.lat; S.workLng = lastFix.lng; save(); updateStatus(); toast('Work set');
+  };
+
   $('#sGasAll').onclick = () => {
     const x = parseFloat($('#sGas').value); if (!(x > 0.2 && x < 30)) { toast('Enter a price like 5.29'); return; }
     if (!confirm(`Set $${x.toFixed(2)}/gal on all ${db.trips.length} past trips? This changes their fuel cost.`)) return;
