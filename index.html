@@ -224,6 +224,11 @@ input[type=color]{width:38px;height:34px;border:1px solid var(--line2);border-ra
             <div>Last leg<b id="lastLeg">—</b></div>
             <div>Distance<b id="distNow">0.0</b></div>
           </div>
+          <div class="legline" style="margin-top:-4px">
+            <div>Stop now<b id="stopNow">—</b></div>
+            <div>Lights<b id="lightCount">0</b></div>
+            <div>Stopped<b id="stopTotal">0:00</b></div>
+          </div>
           <button id="cpBtn" class="cpbtn" type="button">+ Checkpoint</button>
         </div>
         <div class="row" style="justify-content:center;gap:12px;margin-top:8px">
@@ -521,11 +526,20 @@ function trackFix(f) {
     if (d >= 8 && d / dt < 75) { a.distanceM += d; a.lastGood = { lat: f.lat, lng: f.lng, t: f.t }; }
     else if (d / dt >= 75 && dt > 30) { a.lastGood = { lat: f.lat, lng: f.lng, t: f.t }; } // long gap: re-anchor without counting
   } else a.lastGood = { lat: f.lat, lng: f.lng, t: f.t };
-  // path thinning
+  // path thinning + live colored segment
   const last = a.path[a.path.length - 1];
   if (!last || (hav(P(last), f) >= THIN_DIST_M && f.t - last[0] >= THIN_MS)) {
     a.path.push([f.t, r5(f.lat), r5(f.lng)]);
-    if (tripLine) tripLine.add([f.lat, f.lng]);
+    if (a.path.length >= 2 && driveMap) {
+      if (!window._pathLayer) window._pathLayer = L.layerGroup().addTo(driveMap);
+      const p0 = a.path[a.path.length-2], p1 = a.path[a.path.length-1];
+      const d = hav({lat:p0[1],lng:p0[2]}, {lat:p1[1],lng:p1[2]});
+      const dt = Math.max(0.5, (p1[0]-p0[0])/1000);
+      const col = speedColor(d/dt, lastLimitMps);
+      L.polyline([[p0[1],p0[2]],[p1[1],p1[2]]], {color:col, weight:5, opacity:0.9}).addTo(window._pathLayer);
+    }
+    // occasional limit lookup
+    if (a.path.length % 8 === 0) fetchLimitNear(f.lat, f.lng);
   }
   if (db.settings.autoHit) autoHitCheck(f);
   if (Date.now() - lastActivePersist > 15000) persistActive();
@@ -572,12 +586,28 @@ function initDriveMap() {
   driveMap.on('dragstart', () => { follow = false; $('#recenter').classList.add('show'); });
 }
 
-function speedColor(mps) {
-  // green >= ~13 m/s (~30 mph), red at 0
-  const t = Math.max(0, Math.min(1, mps / 13));
+function speedColor(mps, limitMps) {
+  // green at/above posted limit, red at stop. limit defaults ~25 mph urban
+  const lim = limitMps || 11.2;
+  const t = Math.max(0, Math.min(1, mps / lim));
   const r = Math.round(255 * (1 - t));
   const g = Math.round(255 * t);
   return `rgb(${r},${g},0)`;
+}
+let lastLimitMps = 11.2; // fallback ~25 mph
+async function fetchLimitNear(lat, lng) {
+  try {
+    const q = `[out:json][timeout:5];way(around:40,${lat},${lng})["maxspeed"];out tags;`;
+    const r = await fetch('https://overpass-api.de/api/interpreter', { method:'POST', body: q });
+    const j = await r.json();
+    if (j.elements && j.elements.length) {
+      const ms = j.elements[0].tags.maxspeed;
+      if (ms) {
+        const n = parseInt(ms);
+        if (n > 5 && n < 90) lastLimitMps = n * 0.44704; // mph to m/s
+      }
+    }
+  } catch(e) {}
 }
 function drawColoredPath(path, map, layerGroup) {
   if (!path || path.length < 2) return;
@@ -587,7 +617,7 @@ function drawColoredPath(path, map, layerGroup) {
     const d = hav({lat:p0[1],lng:p0[2]}, {lat:p1[1],lng:p1[2]});
     const dt = Math.max(0.5, (p1[0] - p0[0]) / 1000);
     const mps = d / dt;
-    const col = speedColor(mps);
+    const col = speedColor(mps, lastLimitMps);
     L.polyline([[p0[1], p0[2]], [p1[1], p1[2]]], { color: col, weight: 5, opacity: 0.9 }).addTo(layerGroup);
   }
   return layerGroup;
@@ -665,6 +695,13 @@ function tick() {
     $('#lastLeg').textContent = fmtDur(hits[hits.length - 1].t - prevT);
   } else $('#lastLeg').textContent = '—';
   $('#distNow').textContent = fmtDist(active.distanceM);
+  // live stop counters
+  const stops = active.stops || [];
+  const totalStop = stops.reduce((s, x) => s + x.dur, 0);
+  const curStop = active._stopStart ? (now - active._stopStart) : 0;
+  const sn = $('#stopNow'); if (sn) sn.textContent = curStop > 3000 ? fmtDur(curStop) : '—';
+  const lc = $('#lightCount'); if (lc) lc.textContent = stops.length;
+  const st = $('#stopTotal'); if (st) st.textContent = fmtDur(totalStop + (curStop > 15000 ? curStop : 0));
 }
 
 function pauseTrip() {

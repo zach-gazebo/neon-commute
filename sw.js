@@ -1,6 +1,6 @@
 // Neon Commute service worker: caches the app shell + CDN libraries for offline launch.
 // Map tiles are NOT cached by the worker (OSM tile policy: no bulk/offline prefetch; normal browser cache only).
-const CACHE = 'neon-commute-v2';   // bumped for pause/stop/speed features
+const CACHE = 'neon-commute-v3';   // bumped for pause/stop/speed features
 const SHELL = ['./', './index.html', './manifest.json', './icon-192.png', './icon-512.png', './apple-touch-icon.png',
   'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css',
   'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js',
